@@ -23,6 +23,7 @@ import { InheritanceReport, analyseOptions, markerFor, meaningfulDuplicates, mer
 import { InheritanceModalComponent, InheritanceResult } from './inheritanceModal.component'
 import { NormalizeGroupModalComponent, NormalizeResult } from './normalizeGroupModal.component'
 import { SetGroupPasswordModalComponent, SetGroupPasswordResult } from './setGroupPasswordModal.component'
+import { BulkAddModalComponent, BulkAddResult } from './bulkAddModal.component'
 import { NormalizeEntry, buildNormalizePlan } from '../services/normalize'
 
 interface ProfileGroup {
@@ -65,6 +66,11 @@ interface ContextMenuPosition {
                     <span>SSH Connections</span>
                 </div>
                 <div class="ssh-sidebar-actions">
+                    <button class="btn btn-link" (click)="openBulkAdd()" title="Add hosts in bulk">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+                            <path d="M8 2a.5.5 0 0 1 .5.5v5h5a.5.5 0 0 1 0 1h-5v5a.5.5 0 0 1-1 0v-5h-5a.5.5 0 0 1 0-1h5v-5A.5.5 0 0 1 8 2z"/>
+                        </svg>
+                    </button>
                     <button class="btn btn-link" (click)="toggleCollapse()" title="Hide sidebar">
                         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
                             <path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z"/>
@@ -874,6 +880,83 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
      * saving when it has no account. Most profiles here inherit their username,
      * so that failure would be both total and invisible.
      */
+    /**
+     * Creates many hosts at once from a brace-expansion pattern.
+     *
+     * Only name, host and group are written. Port, username and auth are left
+     * out on purpose so the new hosts inherit from their group - storing copies
+     * on each one is precisely what stops them following group changes later.
+     */
+    async openBulkAdd(): Promise<void> {
+        const modal = this.ngbModal.open(BulkAddModalComponent, { size: 'lg' })
+
+        modal.componentInstance.groups = (this.config.store.groups || [])
+            .filter(g => g?.id && g?.name)
+            .map(g => ({ id: g.id, name: g.name }))
+            .sort((a, b) => a.name.localeCompare(b.name))
+
+        // So the dialog can say what it would skip rather than making duplicates
+        modal.componentInstance.existingHosts = new Set(
+            this.sshProfiles
+                .map(p => p.options?.host?.toLowerCase())
+                .filter((h): h is string => !!h),
+        )
+
+        // Default to the group the context menu was last opened on, if any
+        if (this.contextMenuGroup && this.isEditableGroup(this.contextMenuGroup)) {
+            modal.componentInstance.groupId = this.contextMenuGroup.id
+        }
+
+        const result: BulkAddResult | null = await modal.result.catch(() => null)
+        if (!result?.entries.length) {
+            return
+        }
+
+        await this.applyBulkAdd(result)
+    }
+
+    private async applyBulkAdd(result: BulkAddResult): Promise<void> {
+        const profilesService = this.profiles as any
+        let groupId = result.groupId
+
+        try {
+            if (groupId === null) {
+                const group: any = { name: result.newGroupName, icon: 'far fa-folder' }
+                if (profilesService.newProfileGroup) {
+                    await profilesService.newProfileGroup(group, { genId: true })
+                    groupId = group.id
+                } else {
+                    this.notifications.error('This version of Tabby cannot create profile groups from a plugin')
+                    return
+                }
+            }
+
+            for (const entry of result.entries) {
+                const profile: any = {
+                    type: 'ssh',
+                    name: entry.name,
+                    options: { host: entry.host, ...result.options },
+                }
+                if (groupId) {
+                    profile.group = groupId
+                }
+                // newProfile assigns the id; writing straight to config.store.profiles
+                // would leave it without one
+                await profilesService.newProfile(profile)
+            }
+
+            await this.config.save()
+            this.configGroups = this.config.store.groups || []
+            await this.refreshProfiles()
+
+            const where = result.newGroupName ? ` in ${result.newGroupName}` : ''
+            this.notifications.info(`Created ${result.entries.length} host${result.entries.length === 1 ? '' : 's'}${where}`)
+        } catch (error) {
+            console.error('SSH Sidebar: bulk add failed:', error)
+            this.notifications.error('Could not create the hosts - see the developer console')
+        }
+    }
+
     async contextMenuSetGroupPassword(): Promise<void> {
         const group = this.contextMenuGroup
         this.contextMenuVisible = false
