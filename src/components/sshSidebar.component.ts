@@ -163,12 +163,12 @@ interface ContextMenuPosition {
                             <span class="me-auto"></span>
 
                             <span class="badge ms-1"
-                                  [class.bg-secondary]="!hasGroupFilter(group)"
-                                  [class.text-bg-primary]="hasGroupFilter(group)"
-                                  [title]="hasGroupFilter(group)
-                                      ? 'Filtered - ' + visibleCountIn(group) + ' of ' + group.profiles.length + ' shown'
+                                  [class.bg-secondary]="!isFiltered(group)"
+                                  [class.text-bg-primary]="isFiltered(group)"
+                                  [title]="isFiltered(group)
+                                      ? visibleCountIn(group) + ' of ' + group.profiles.length + ' hosts match'
                                       : ''">
-                                <i class="fas fa-filter me-1" *ngIf="hasGroupFilter(group)"></i>{{ hasGroupFilter(group)
+                                <i class="fas fa-filter me-1" *ngIf="isFiltered(group)"></i>{{ isFiltered(group)
                                     ? visibleCountIn(group) + ' of ' + group.profiles.length
                                     : group.profiles.length }}
                             </span>
@@ -1572,18 +1572,23 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
     /**
      * Whether a group is showing its hosts.
      *
-     * A global filter opens matching groups, otherwise searching would show a
-     * header with nothing under it. The host rows and the group's own filter row
-     * must agree on this: when they disagreed, searching opened a group but left
-     * its filter box behind, so a filter set earlier kept applying with nothing
-     * on screen to say so or to clear it.
+     * Searching deliberately does not open groups. Forcing them open put the
+     * whole inventory back on screen, which is the behaviour we spent a while
+     * getting rid of. Instead a search narrows which groups are listed and the
+     * count badge says how many hosts inside each one matched, so you can see
+     * where the matches are and open the one you want.
      */
     isGroupExpanded(group: ProfileGroup): boolean {
-        return !group.collapsed || !!this.filter
+        return !group.collapsed
     }
 
     hasGroupFilter(group: ProfileGroup): boolean {
         return !!this.groupFilters[group.id]?.trim()
+    }
+
+    /** Either filter is narrowing this group, so the count needs explaining. */
+    isFiltered(group: ProfileGroup): boolean {
+        return this.hasGroupFilter(group) || (!!this.filter && !this.isGroupMatch(group))
     }
 
     setGroupFilter(group: ProfileGroup, value: string): void {
@@ -1598,9 +1603,9 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
         delete this.groupFilters[group.id]
     }
 
-    /** How many of a group's hosts survive its own filter. */
+    /** How many of a group's hosts survive whichever filters are active. */
     visibleCountIn(group: ProfileGroup): number {
-        if (!this.hasGroupFilter(group)) {
+        if (!this.isFiltered(group)) {
             return group.profiles.length
         }
         return group.profiles.filter(p => this.isProfileVisible(p, group)).length
