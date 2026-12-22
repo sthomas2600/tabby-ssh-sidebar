@@ -161,7 +161,34 @@ interface ContextMenuPosition {
                                              : group.duplicateCount ? 'dot-duplicate' : 'dot-override'"
                                   [title]="groupMarkerTitle(group)"></span>
                             <span class="me-auto"></span>
-                            <span class="badge bg-secondary">{{ group.profiles.length }}</span>
+
+                            <input *ngIf="!group.collapsed && group.profiles.length >= groupFilterThreshold"
+                                   type="search"
+                                   class="group-filter"
+                                   placeholder="filter..."
+                                   spellcheck="false"
+                                   [ngModel]="groupFilters[group.id] || ''"
+                                   (ngModelChange)="setGroupFilter(group, $event)"
+                                   (click)="$event.stopPropagation()"
+                                   (keydown.escape)="clearGroupFilter(group)">
+
+                            <button class="btn btn-link group-filter-clear"
+                                    *ngIf="hasGroupFilter(group)"
+                                    title="Clear this group's filter"
+                                    (click)="$event.stopPropagation(); clearGroupFilter(group)">
+                                <i class="fas fa-circle-xmark"></i>
+                            </button>
+
+                            <span class="badge ms-1"
+                                  [class.bg-secondary]="!hasGroupFilter(group)"
+                                  [class.text-bg-primary]="hasGroupFilter(group)"
+                                  [title]="hasGroupFilter(group)
+                                      ? 'Filtered - ' + visibleCountIn(group) + ' of ' + group.profiles.length + ' shown'
+                                      : ''">
+                                <i class="fas fa-filter me-1" *ngIf="hasGroupFilter(group)"></i>{{ hasGroupFilter(group)
+                                    ? visibleCountIn(group) + ' of ' + group.profiles.length
+                                    : group.profiles.length }}
+                            </span>
                         </div>
 
                         <!-- Group Profiles.
@@ -530,6 +557,35 @@ interface ContextMenuPosition {
             font-size: 9px;
         }
 
+        .group-filter {
+            width: 7rem;
+            min-width: 0;
+            margin-right: 2px;
+            padding: 1px 6px;
+            font-size: 11px;
+            color: var(--bs-body-color);
+            background: var(--bs-body-bg);
+            border: 1px solid var(--bs-border-color);
+            border-radius: 4px;
+        }
+
+        .group-filter:focus {
+            outline: none;
+            border-color: var(--bs-primary);
+            width: 9rem;
+        }
+
+        .group-filter::placeholder {
+            opacity: 0.5;
+        }
+
+        .group-filter-clear {
+            padding: 0 4px;
+            font-size: 11px;
+            color: var(--bs-primary);
+            text-decoration: none;
+        }
+
         .group-icon {
             opacity: 0.75;
             font-size: 12px;
@@ -715,6 +771,18 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
      * starts closed next time, unless Keep expanded says otherwise.
      */
     private sessionExpanded = new Set<string>()
+
+    /**
+     * Per-group filter text, keyed by group id.
+     *
+     * Short-lived on purpose: held in memory, cleared when the group collapses,
+     * and gone on restart. Keyed by id rather than held on the group object
+     * because the group list is rebuilt on every config change.
+     */
+    groupFilters: Record<string, string> = {}
+
+    /** Below this many hosts a group is easy enough to scan without one. */
+    readonly groupFilterThreshold = 10
     connectionCountText = ''
 
     // Template getters run on every change detection pass, and this list can be
@@ -1461,6 +1529,30 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
         // Filter is applied in the template via isProfileVisible
     }
 
+    hasGroupFilter(group: ProfileGroup): boolean {
+        return !!this.groupFilters[group.id]?.trim()
+    }
+
+    setGroupFilter(group: ProfileGroup, value: string): void {
+        if (value) {
+            this.groupFilters[group.id] = value
+        } else {
+            delete this.groupFilters[group.id]
+        }
+    }
+
+    clearGroupFilter(group: ProfileGroup): void {
+        delete this.groupFilters[group.id]
+    }
+
+    /** How many of a group's hosts survive its own filter. */
+    visibleCountIn(group: ProfileGroup): number {
+        if (!this.hasGroupFilter(group)) {
+            return group.profiles.length
+        }
+        return group.profiles.filter(p => this.isProfileVisible(p, group)).length
+    }
+
     /** True when the filter matches the group's own name. */
     isGroupMatch(group: ProfileGroup): boolean {
         return !!this.filter && (group.name ?? '').toLowerCase().includes(this.filter.toLowerCase())
@@ -1481,13 +1573,22 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
      * name returned nothing at all, which is the obvious thing to try first.
      */
     isProfileVisible(profile: PartialProfile<Profile>, group?: ProfileGroup): boolean {
+        const searchText = (profile.name + '$' + (this.getDescription(profile) ?? '')).toLowerCase()
+
+        // A group's own filter narrows within it, on top of the global one
+        if (group) {
+            const groupFilter = this.groupFilters[group.id]?.trim().toLowerCase()
+            if (groupFilter && !searchText.includes(groupFilter)) {
+                return false
+            }
+        }
+
         if (!this.filter) {
             return true
         }
         if (group && this.isGroupMatch(group)) {
             return true
         }
-        const searchText = (profile.name + '$' + (this.getDescription(profile) ?? '')).toLowerCase()
         return searchText.includes(this.filter.toLowerCase())
     }
 
@@ -1576,6 +1677,9 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
         group.collapsed = !group.collapsed
         if (group.collapsed) {
             this.sessionExpanded.delete(group.id)
+            // Short-lived by design: closing a group forgets what you were
+            // looking for inside it
+            delete this.groupFilters[group.id]
         } else {
             this.sessionExpanded.add(group.id)
         }
