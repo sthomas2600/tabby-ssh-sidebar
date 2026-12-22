@@ -162,23 +162,6 @@ interface ContextMenuPosition {
                                   [title]="groupMarkerTitle(group)"></span>
                             <span class="me-auto"></span>
 
-                            <input *ngIf="!group.collapsed && group.profiles.length >= groupFilterThreshold"
-                                   type="search"
-                                   class="group-filter"
-                                   placeholder="filter..."
-                                   spellcheck="false"
-                                   [ngModel]="groupFilters[group.id] || ''"
-                                   (ngModelChange)="setGroupFilter(group, $event)"
-                                   (click)="$event.stopPropagation()"
-                                   (keydown.escape)="clearGroupFilter(group)">
-
-                            <button class="btn btn-link group-filter-clear"
-                                    *ngIf="hasGroupFilter(group)"
-                                    title="Clear this group's filter"
-                                    (click)="$event.stopPropagation(); clearGroupFilter(group)">
-                                <i class="fas fa-circle-xmark"></i>
-                            </button>
-
                             <span class="badge ms-1"
                                   [class.bg-secondary]="!hasGroupFilter(group)"
                                   [class.text-bg-primary]="hasGroupFilter(group)"
@@ -189,6 +172,27 @@ interface ContextMenuPosition {
                                     ? visibleCountIn(group) + ' of ' + group.profiles.length
                                     : group.profiles.length }}
                             </span>
+                        </div>
+
+                        <!-- The group's own filter: its own row, because the
+                             header has no spare width in a 280px sidebar -->
+                        <div class="group-filter-row"
+                             *ngIf="!group.collapsed && group.profiles.length >= groupFilterThreshold">
+                            <i class="fas fa-filter group-filter-icon"
+                               [class.active]="hasGroupFilter(group)"></i>
+                            <input type="search"
+                                   class="group-filter"
+                                   [placeholder]="'Filter ' + group.profiles.length + ' hosts...'"
+                                   spellcheck="false"
+                                   [ngModel]="groupFilters[group.id] || ''"
+                                   (ngModelChange)="setGroupFilter(group, $event)"
+                                   (keydown.escape)="clearGroupFilter(group)">
+                            <button class="btn btn-link group-filter-clear"
+                                    *ngIf="hasGroupFilter(group)"
+                                    title="Clear this group's filter"
+                                    (click)="clearGroupFilter(group)">
+                                <i class="fas fa-circle-xmark"></i>
+                            </button>
                         </div>
 
                         <!-- Group Profiles.
@@ -557,11 +561,30 @@ interface ContextMenuPosition {
             font-size: 9px;
         }
 
+        .group-filter-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 12px 5px 30px;
+            background: var(--bs-tertiary-bg);
+            border-bottom: 1px solid var(--bs-border-color);
+        }
+
+        .group-filter-icon {
+            font-size: 9px;
+            opacity: 0.35;
+            flex-shrink: 0;
+        }
+
+        .group-filter-icon.active {
+            opacity: 1;
+            color: var(--bs-primary);
+        }
+
         .group-filter {
-            width: 7rem;
+            flex: 1 1 auto;
             min-width: 0;
-            margin-right: 2px;
-            padding: 1px 6px;
+            padding: 2px 7px;
             font-size: 11px;
             color: var(--bs-body-color);
             background: var(--bs-body-bg);
@@ -572,7 +595,6 @@ interface ContextMenuPosition {
         .group-filter:focus {
             outline: none;
             border-color: var(--bs-primary);
-            width: 9rem;
         }
 
         .group-filter::placeholder {
@@ -580,10 +602,12 @@ interface ContextMenuPosition {
         }
 
         .group-filter-clear {
-            padding: 0 4px;
+            padding: 0 2px;
             font-size: 11px;
+            line-height: 1;
             color: var(--bs-primary);
             text-decoration: none;
+            flex-shrink: 0;
         }
 
         .group-icon {
