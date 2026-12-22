@@ -2,6 +2,7 @@ import { NgModule, Injectable } from '@angular/core'
 import { CommonModule } from '@angular/common'
 import { FormsModule } from '@angular/forms'
 import {
+    ConfigProvider,
     ToolbarButtonProvider,
     ToolbarButton,
     ProfilesService,
@@ -19,6 +20,7 @@ import { NormalizeGroupModalComponent } from './components/normalizeGroupModal.c
 import { SetGroupPasswordModalComponent } from './components/setGroupPasswordModal.component'
 import { BulkAddModalComponent } from './components/bulkAddModal.component'
 import { SSHSidebarService } from './services/sshSidebar.service'
+import { SSHSidebarConfigProvider } from './config'
 
 /**
  * Configuration interface for SSH sidebar settings
@@ -50,10 +52,8 @@ export class SSHSidebarToolbarButton extends ToolbarButtonProvider {
 
     provide(): ToolbarButton[] {
         // Get config settings
-        const pluginConfig = this.config.store.pluginConfig?.['ssh-sidebar'] as SSHSidebarConfig || {}
-
         // Only show toolbar button if not disabled
-        if (pluginConfig.showInToolbar === false) {
+        if (this.config.store.sshSidebar?.showInToolbar === false) {
             return []
         }
 
@@ -162,6 +162,7 @@ export class SSHSidebarInitializer {
         BulkAddModalComponent,
     ],
     providers: [
+        { provide: ConfigProvider, useClass: SSHSidebarConfigProvider, multi: true },
         {
             provide: ToolbarButtonProvider,
             useClass: SSHSidebarToolbarButton,

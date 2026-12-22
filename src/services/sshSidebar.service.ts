@@ -30,9 +30,8 @@ export class SSHSidebarService {
 
         this.createSidebar()
 
-        const pluginConfig = this.config.store.pluginConfig?.['ssh-sidebar'] || {}
-        pluginConfig.sidebarVisible = true
-        this.saveConfig(pluginConfig)
+        this.config.store.sshSidebar.sidebarVisible = true
+        this.config.save()
 
         this.isVisible = true
     }
@@ -44,9 +43,8 @@ export class SSHSidebarService {
 
         this.destroySidebar()
 
-        const pluginConfig = this.config.store.pluginConfig?.['ssh-sidebar'] || {}
-        pluginConfig.sidebarVisible = false
-        this.saveConfig(pluginConfig)
+        this.config.store.sshSidebar.sidebarVisible = false
+        this.config.save()
 
         this.isVisible = false
     }
@@ -64,9 +62,8 @@ export class SSHSidebarService {
     }
 
     initialize(): void {
-        const pluginConfig = this.config.store.pluginConfig?.['ssh-sidebar'] || {}
         // Open sidebar by default on first startup, or if explicitly set to visible
-        if (pluginConfig.sidebarVisible !== false) {
+        if (this.config.store.sshSidebar?.sidebarVisible !== false) {
             this.show()
         }
     }
@@ -189,11 +186,4 @@ export class SSHSidebarService {
         }
     }
 
-    private saveConfig(pluginConfig: any): void {
-        if (!this.config.store.pluginConfig) {
-            this.config.store.pluginConfig = {}
-        }
-        this.config.store.pluginConfig['ssh-sidebar'] = pluginConfig
-        this.config.save()
-    }
 }

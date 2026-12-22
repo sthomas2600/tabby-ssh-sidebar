@@ -908,8 +908,7 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
             })
 
         // Load collapsed state from config
-        const pluginConfig = this.config.store.pluginConfig?.['ssh-sidebar'] || {}
-        this.collapsed = pluginConfig.sidebarCollapsed || false
+        this.collapsed = this.config.store.sshSidebar?.sidebarCollapsed ?? false
     }
 
     ngOnDestroy(): void {
@@ -1944,12 +1943,7 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
             this.collapsed = !this.collapsed
 
             // Save state to config
-            const pluginConfig = this.config.store.pluginConfig || {}
-            if (!pluginConfig['ssh-sidebar']) {
-                pluginConfig['ssh-sidebar'] = {}
-            }
-            pluginConfig['ssh-sidebar'].sidebarCollapsed = this.collapsed
-            this.config.store.pluginConfig = pluginConfig
+            this.config.store.sshSidebar.sidebarCollapsed = this.collapsed
             this.config.save()
         }
     }
@@ -2434,31 +2428,21 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
     }
 
     private savePinnedProfiles(): void {
-        const pluginConfig = this.config.store.pluginConfig?.['ssh-sidebar'] || {}
-        pluginConfig.pinnedProfiles = this.pinnedProfiles
-        if (!this.config.store.pluginConfig) {
-            this.config.store.pluginConfig = {}
-        }
-        this.config.store.pluginConfig['ssh-sidebar'] = pluginConfig
+        this.config.store.sshSidebar.pinnedProfiles = this.pinnedProfiles
         this.config.save()
     }
 
     private loadPinnedProfiles(): void {
-        const pluginConfig = this.config.store.pluginConfig?.['ssh-sidebar'] || {}
-        this.pinnedProfiles = pluginConfig.pinnedProfiles || []
-        this.favoriteGroups = pluginConfig.favoriteGroups || []
-        this.keepExpandedGroups = pluginConfig.keepExpandedGroups || []
+        const stored = this.config.store.sshSidebar
+        this.pinnedProfiles = stored?.pinnedProfiles ?? []
+        this.favoriteGroups = stored?.favoriteGroups ?? []
+        this.keepExpandedGroups = stored?.keepExpandedGroups ?? []
     }
 
-    /** Both group preferences live in pluginConfig so they travel with the config. */
+    /** Writes straight to the declared config key, which is what makes it stick. */
     private saveGroupPreferences(): void {
-        const pluginConfig = this.config.store.pluginConfig?.['ssh-sidebar'] || {}
-        pluginConfig.favoriteGroups = this.favoriteGroups
-        pluginConfig.keepExpandedGroups = this.keepExpandedGroups
-        if (!this.config.store.pluginConfig) {
-            this.config.store.pluginConfig = {}
-        }
-        this.config.store.pluginConfig['ssh-sidebar'] = pluginConfig
+        this.config.store.sshSidebar.favoriteGroups = this.favoriteGroups
+        this.config.store.sshSidebar.keepExpandedGroups = this.keepExpandedGroups
         this.config.save()
     }
 
