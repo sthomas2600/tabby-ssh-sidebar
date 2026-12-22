@@ -144,8 +144,8 @@ interface ContextMenuPosition {
                              (click)="toggleGroupCollapse(group)"
                              (contextmenu)="onGroupContextMenu($event, group)">
                             <i class="fa fa-fw"
-                               [class.fa-chevron-right]="group.collapsed && !filter"
-                               [class.fa-chevron-down]="!group.collapsed || filter"
+                               [class.fa-chevron-right]="!isGroupExpanded(group)"
+                               [class.fa-chevron-down]="isGroupExpanded(group)"
                                [style.visibility]="group.profiles.length > 0 ? 'visible' : 'hidden'"></i>
                             <i class="fa-fw ms-1 group-icon"
                                [ngClass]="group.icon || 'far fa-folder'"
@@ -177,7 +177,7 @@ interface ContextMenuPosition {
                         <!-- The group's own filter: its own row, because the
                              header has no spare width in a 280px sidebar -->
                         <div class="group-filter-row"
-                             *ngIf="!group.collapsed && group.profiles.length >= groupFilterThreshold">
+                             *ngIf="isGroupExpanded(group) && group.profiles.length >= groupFilterThreshold">
                             <i class="fas fa-filter group-filter-icon"
                                [class.active]="hasGroupFilter(group)"></i>
                             <input type="search"
@@ -201,7 +201,7 @@ interface ContextMenuPosition {
                              hiding those matches behind the collapsed state made search
                              look broken - you would see the group header and none of
                              the hosts. Collapse is restored as soon as the filter clears. -->
-                        <ng-container *ngIf="!group.collapsed || filter">
+                        <ng-container *ngIf="isGroupExpanded(group)">
                             <ng-container *ngFor="let profile of group.profiles">
                                 <div class="list-group-item profile-item d-flex align-items-center"
                                      *ngIf="isProfileVisible(profile, group)"
@@ -1460,6 +1460,9 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
             group.profiles.length > 0 || this.configGroups.some(g => g?.id === group.id)
         )
 
+        // A group filter only makes sense while its group is open
+        this.pruneGroupFilters()
+
         // Roll the per-profile reports up onto each group, so the header can show
         // whether anything inside shadows the group's own settings
         for (const group of this.profileGroups) {
@@ -1550,7 +1553,33 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
     }
 
     refreshFilteredProfiles(): void {
-        // Filter is applied in the template via isProfileVisible
+        // Filtering itself happens in the template via isProfileVisible. What
+        // needs doing here is dropping group filters that have just gone out of
+        // view: clearing the global box re-closes the groups it had opened, and a
+        // filter left on one of those would still be narrowing a hidden list.
+        this.pruneGroupFilters()
+    }
+
+    private pruneGroupFilters(): void {
+        for (const id of Object.keys(this.groupFilters)) {
+            const group = this.profileGroups.find(g => g.id === id)
+            if (!group || !this.isGroupExpanded(group)) {
+                delete this.groupFilters[id]
+            }
+        }
+    }
+
+    /**
+     * Whether a group is showing its hosts.
+     *
+     * A global filter opens matching groups, otherwise searching would show a
+     * header with nothing under it. The host rows and the group's own filter row
+     * must agree on this: when they disagreed, searching opened a group but left
+     * its filter box behind, so a filter set earlier kept applying with nothing
+     * on screen to say so or to clear it.
+     */
+    isGroupExpanded(group: ProfileGroup): boolean {
+        return !group.collapsed || !!this.filter
     }
 
     hasGroupFilter(group: ProfileGroup): boolean {
