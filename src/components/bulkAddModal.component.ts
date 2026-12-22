@@ -24,34 +24,46 @@ interface GroupChoice {
         </div>
         <div class="modal-body">
 
-            <div class="mb-3">
-                <label class="form-label small">Host pattern</label>
-                <input type="text" class="form-control font-monospace"
-                       spellcheck="false" autocapitalize="off"
-                       placeholder="{fs,kam,apps}0{1,2}.z{1..3}.example.net"
-                       [(ngModel)]="hostPattern">
-                <div class="form-text small">
-                    <code>&#123;a,b&#125;</code> or <code>(a|b)</code> for alternatives,
-                    <code>&#123;1..3&#125;</code> or <code>[1-3]</code> for ranges
-                    (<code>[01-12]</code> keeps the padding). Everything else is literal.
+            <div class="rule mb-2" *ngFor="let rule of rules; let i = index; trackBy: trackByIndex">
+                <div class="d-flex align-items-center mb-1">
+                    <span class="rule-label">Rule {{ i + 1 }}</span>
+                    <span class="text-muted small ms-2" *ngIf="ruleCount(rule) as n">
+                        {{ n }} host{{ n === 1 ? '' : 's' }}
+                    </span>
+                    <div class="ms-auto"></div>
+                    <button class="btn btn-sm btn-link py-0 text-danger"
+                            *ngIf="rules.length > 1"
+                            (click)="removeRule(i)">Remove</button>
                 </div>
+
+                <input type="text" class="form-control form-control-sm font-monospace mb-1"
+                       spellcheck="false" autocapitalize="off"
+                       placeholder="Host pattern, e.g. {fs,kam,apps}0{1,2}.z{1..3}.example.net"
+                       [(ngModel)]="rule.host">
+
+                <input type="text" class="form-control form-control-sm font-monospace"
+                       spellcheck="false" autocapitalize="off"
+                       placeholder="Name pattern - optional, defaults to the hostname"
+                       [(ngModel)]="rule.name">
+
+                <div class="small text-danger mt-1" *ngIf="ruleError(rule) as e">{{ e }}</div>
             </div>
 
-            <div class="mb-3">
-                <label class="form-label small">
-                    Profile name pattern
-                    <span class="text-muted">&mdash; optional, defaults to the hostname</span>
-                </label>
-                <input type="text" class="form-control font-monospace"
-                       spellcheck="false" autocapitalize="off"
-                       placeholder="(fs|kam|apps)0[1-2] / z[1-3]"
-                       [(ngModel)]="namePattern">
-                <div class="form-text small">
-                    Expanded the same way and paired in order, so it must produce the same count.
-                </div>
+            <button class="btn btn-sm btn-secondary mb-3" (click)="addRule()">
+                Add another rule
+            </button>
+
+            <div class="form-text small mb-3">
+                <code>&#123;a,b&#125;</code> or <code>(a|b)</code> for alternatives,
+                <code>&#123;1..3&#125;</code> or <code>[1-3]</code> for ranges
+                (<code>[01-12]</code> keeps the padding). Everything else is literal.
+                A name pattern must expand to the same count as its host pattern.
             </div>
 
-            <div class="alert alert-danger py-2 px-3 small" *ngIf="error">{{ error }}</div>
+            <div class="alert alert-danger py-2 px-3 small" *ngIf="overlapWithin.length">
+                <strong>{{ overlapWithin.length }} hostname(s) are produced by more than one rule</strong>
+                and would only be created once: {{ overlapWithin.slice(0, 4).join(', ') }}
+            </div>
 
             <div class="alert alert-secondary py-2 px-3 small" *ngIf="!error && entries.length">
                 <div><strong>{{ entries.length }}</strong> host{{ entries.length === 1 ? '' : 's' }} will be created.</div>
@@ -118,6 +130,20 @@ interface GroupChoice {
         </div>
     `,
     styles: [`
+        .rule {
+            border: 1px solid var(--bs-border-color);
+            border-radius: 6px;
+            padding: 8px 10px;
+        }
+
+        .rule-label {
+            font-size: 10px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            opacity: 0.65;
+        }
+
         .preview {
             font-size: 11.5px;
             max-height: 9rem;
@@ -131,8 +157,7 @@ export class BulkAddModalComponent {
     /** Hosts already present, so the dialog can say what it will skip */
     existingHosts = new Set<string>()
 
-    hostPattern = ''
-    namePattern = ''
+    rules: { host: string, name: string }[] = [{ host: '', name: '' }]
     groupId: string | null = null
     newGroupName = ''
 
@@ -142,38 +167,98 @@ export class BulkAddModalComponent {
 
     constructor(private modalInstance: NgbActiveModal) { }
 
-    get error(): string | null {
-        if (!this.hostPattern.trim()) {
+    trackByIndex(index: number): number {
+        return index
+    }
+
+    addRule(): void {
+        this.rules = [...this.rules, { host: '', name: '' }]
+    }
+
+    removeRule(index: number): void {
+        this.rules = this.rules.filter((_, i) => i !== index)
+    }
+
+    /** Why this one rule cannot be used, or null. */
+    ruleError(rule: { host: string, name: string }): string | null {
+        if (!rule.host.trim()) {
             return null
         }
-        const hosts = describeExpansion(this.hostPattern)
+        const hosts = describeExpansion(rule.host)
         if (hosts.error) {
             return `Host pattern: ${hosts.error}`
         }
-        if (!this.namePattern.trim()) {
+        if (!rule.name.trim()) {
             return null
         }
-        const names = describeExpansion(this.namePattern)
+        const names = describeExpansion(rule.name)
         if (names.error) {
             return `Name pattern: ${names.error}`
         }
         if (names.count !== hosts.count) {
-            return `The name pattern makes ${names.count} names but the host pattern makes ${hosts.count}. They have to match to be paired up.`
+            return `This name pattern makes ${names.count} names but its host pattern makes ${hosts.count}; they are paired in order, so the counts have to match.`
         }
         return null
     }
 
-    get entries(): { host: string, name: string }[] {
-        if (this.error || !this.hostPattern.trim()) {
+    ruleCount(rule: { host: string, name: string }): number {
+        return this.ruleError(rule) ? 0 : describeExpansion(rule.host).count
+    }
+
+    get error(): string | null {
+        for (let i = 0; i < this.rules.length; i++) {
+            const e = this.ruleError(this.rules[i])
+            if (e) {
+                return `Rule ${i + 1}: ${e}`
+            }
+        }
+        return null
+    }
+
+    private entriesForRule(rule: { host: string, name: string }): { host: string, name: string }[] {
+        if (this.ruleError(rule) || !rule.host.trim()) {
             return []
         }
         try {
-            const hosts = expandPattern(this.hostPattern)
-            const names = this.namePattern.trim() ? expandPattern(this.namePattern) : hosts
+            const hosts = expandPattern(rule.host)
+            const names = rule.name.trim() ? expandPattern(rule.name) : hosts
             return hosts.map((host, i) => ({ host, name: names[i] ?? host }))
         } catch {
             return []
         }
+    }
+
+    /** Every rule's output, with hostnames produced twice collapsed to one. */
+    get entries(): { host: string, name: string }[] {
+        const seen = new Set<string>()
+        const out: { host: string, name: string }[] = []
+        for (const rule of this.rules) {
+            for (const entry of this.entriesForRule(rule)) {
+                const key = entry.host.toLowerCase()
+                if (seen.has(key)) {
+                    continue
+                }
+                seen.add(key)
+                out.push(entry)
+            }
+        }
+        return out
+    }
+
+    /** Hostnames more than one rule produces - worth saying rather than silently deduping. */
+    get overlapWithin(): string[] {
+        const seen = new Set<string>()
+        const dupes = new Set<string>()
+        for (const rule of this.rules) {
+            for (const entry of this.entriesForRule(rule)) {
+                const key = entry.host.toLowerCase()
+                if (seen.has(key)) {
+                    dupes.add(entry.host)
+                }
+                seen.add(key)
+            }
+        }
+        return [...dupes]
     }
 
     get previewEntries(): { host: string, name: string }[] {

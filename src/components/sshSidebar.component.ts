@@ -81,8 +81,13 @@ interface ContextMenuPosition {
 
             <!-- Connection Count & Sort Bar -->
             <div class="ssh-sidebar-controls">
-                <div class="ssh-sidebar-count">
+                <div class="ssh-sidebar-count" *ngIf="!selectedIds.length">
                     {{ connectionCountText }}
+                </div>
+                <div class="ssh-sidebar-count text-primary" *ngIf="selectedIds.length">
+                    {{ selectedIds.length }} selected
+                    <button class="btn btn-sm btn-link p-0 ms-2" (click)="clearRowSelection()">clear</button>
+                    <button class="btn btn-sm btn-link p-0 ms-2 text-danger" (click)="deleteSelected()">delete</button>
                 </div>
                 <div class="ssh-sidebar-sort">
                     <button
@@ -162,7 +167,8 @@ interface ContextMenuPosition {
                                      *ngIf="isProfileVisible(profile, group)"
                                      [class.active]="isActiveConnection(profile)"
                                      [class.unconnectable]="hasNoHost(profile)"
-                                     (click)="launchProfile(profile)"
+                                     [class.row-selected]="isRowSelected(profile)"
+                                     (click)="onProfileClick($event, profile)"
                                      (contextmenu)="onProfileContextMenu($event, profile)">
 
                                     <!-- Profile Icon -->
@@ -250,11 +256,25 @@ interface ContextMenuPosition {
                         <i class="fas fa-fw fa-edit"></i>
                         <span>Edit Group &amp; Defaults</span>
                     </div>
+                    <div class="context-menu-divider"
+                         *ngIf="contextMenuGroup && isEditableGroup(contextMenuGroup)"></div>
+                    <div class="context-menu-item context-menu-item-danger"
+                         *ngIf="contextMenuGroup && isEditableGroup(contextMenuGroup)"
+                         (click)="contextMenuDeleteGroup()">
+                        <i class="fas fa-fw fa-trash-alt"></i>
+                        <span>Delete group...</span>
+                    </div>
                     <div class="context-menu-item"
                          *ngIf="contextMenuGroup && !isEditableGroup(contextMenuGroup)"
                          (click)="contextMenuVisible = false">
                         <i class="fas fa-fw fa-info-circle"></i>
                         <span>Not a real group</span>
+                    </div>
+                    <div class="context-menu-item"
+                         *ngIf="contextMenuGroup && contextMenuGroup.profiles.length"
+                         (click)="contextMenuSelectGroup()">
+                        <i class="fas fa-fw fa-check-double"></i>
+                        <span>Select these {{ contextMenuGroup?.profiles?.length }} hosts</span>
                     </div>
                     <div class="context-menu-item" (click)="contextMenuCollapseGroup()">
                         <i class="fas fa-fw" [ngClass]="contextMenuGroup?.collapsed ? 'fa-chevron-down' : 'fa-chevron-right'"></i>
@@ -323,7 +343,13 @@ interface ContextMenuPosition {
                 </div>
                 <div class="context-menu-divider"></div>
                 <div class="context-menu-item context-menu-item-danger"
-                     *ngIf="contextMenuProfile && !contextMenuProfile.isBuiltin"
+                     *ngIf="selectedIds.length > 1"
+                     (click)="deleteSelected()">
+                    <i class="fas fa-fw fa-trash-alt"></i>
+                    <span>Delete {{ selectedIds.length }} selected</span>
+                </div>
+                <div class="context-menu-item context-menu-item-danger"
+                     *ngIf="contextMenuProfile && !contextMenuProfile.isBuiltin && selectedIds.length < 2"
                      (click)="contextMenuDelete()">
                     <i class="fas fa-fw fa-trash-alt"></i>
                     <span>Delete</span>
@@ -502,6 +528,11 @@ interface ContextMenuPosition {
         .dot-nohost { background: var(--bs-danger); }
         .dot-override { background: var(--bs-info); }
 
+        .profile-item.row-selected {
+            background: var(--bs-primary-bg-subtle);
+            box-shadow: inset 2px 0 0 var(--bs-primary);
+        }
+
         .profile-item.unconnectable .profile-name {
             opacity: 0.7;
             text-decoration: underline dotted var(--bs-danger);
@@ -656,6 +687,9 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
     contextMenuProfile: PartialProfile<SSHProfile> | null = null
     contextMenuGroup: ProfileGroup | null = null
 
+    /** Ids of hosts picked out with Cmd/Ctrl-click, for acting on several at once */
+    selectedIds: string[] = []
+
     @ViewChild('contextMenu') contextMenuElement?: ElementRef<HTMLElement>
 
     private destroy$ = new Subject<void>()
@@ -694,7 +728,9 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
 
     @HostListener('document:click', ['$event'])
     onDocumentClick(event: MouseEvent): void {
-        // Close context menu when clicking outside
+        // Close context menu when clicking outside. The row selection is left
+        // alone: it is cleared by its own button, by launching something, or once
+        // the action using it completes.
         this.contextMenuVisible = false
     }
 
@@ -1471,6 +1507,171 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
         }
         group.collapsed = !group.collapsed
         this.saveProfileGroupCollapse(group)
+    }
+
+    /**
+     * Rows launch on a plain click, so selection is on Cmd/Ctrl-click. That way
+     * the common action stays a single click and nothing is selected by accident.
+     */
+    onProfileClick(event: MouseEvent, profile: PartialProfile<SSHProfile>): void {
+        if (event.ctrlKey || event.metaKey) {
+            event.preventDefault()
+            event.stopPropagation()
+            this.toggleRowSelection(profile)
+            return
+        }
+        if (this.selectedIds.length) {
+            // A plain click while a selection is up means "I am done selecting"
+            this.clearRowSelection()
+        }
+        this.launchProfile(profile)
+    }
+
+    isRowSelected(profile: PartialProfile<Profile>): boolean {
+        return !!profile.id && this.selectedIds.includes(profile.id)
+    }
+
+    toggleRowSelection(profile: PartialProfile<Profile>): void {
+        if (!profile.id) {
+            this.notifications.error('That profile has no ID, so it cannot be selected')
+            return
+        }
+        this.selectedIds = this.isRowSelected(profile)
+            ? this.selectedIds.filter(id => id !== profile.id)
+            : [...this.selectedIds, profile.id]
+    }
+
+    clearRowSelection(): void {
+        this.selectedIds = []
+    }
+
+    contextMenuSelectGroup(): void {
+        const group = this.contextMenuGroup
+        this.contextMenuVisible = false
+        if (!group) {
+            return
+        }
+        const ids = group.profiles.map(p => p.id).filter((id): id is string => !!id)
+        this.selectedIds = [...new Set([...this.selectedIds, ...ids])]
+    }
+
+    /**
+     * Deletes every selected host. Goes through ProfilesService.deleteProfile so
+     * each one's provider cleanup runs - for SSH that removes the saved password
+     * - and its hotkey entry is dropped.
+     */
+    async deleteSelected(): Promise<void> {
+        this.contextMenuVisible = false
+
+        const profiles = this.sshProfiles.filter(p => p.id && this.selectedIds.includes(p.id))
+        if (!profiles.length) {
+            this.clearRowSelection()
+            return
+        }
+
+        const sample = profiles.slice(0, 5).map(p => p.name).join(', ')
+        const more = profiles.length > 5 ? `, and ${profiles.length - 5} more` : ''
+        const result = await this.platform.showMessageBox({
+            type: 'warning',
+            message: `Delete ${profiles.length} host${profiles.length === 1 ? '' : 's'}?\n\n${sample}${more}\n\nThis cannot be undone.`,
+            buttons: [this.translate.instant('Delete'), this.translate.instant('Cancel')],
+            defaultId: 1,
+            cancelId: 1,
+        })
+        if (result.response !== 0) {
+            return
+        }
+
+        const profilesService = this.profiles as any
+        let deleted = 0
+        for (const profile of profiles) {
+            try {
+                if (profilesService.deleteProfile) {
+                    await profilesService.deleteProfile(profile)
+                } else {
+                    this.config.store.profiles = this.config.store.profiles.filter(p => p.id !== profile.id)
+                }
+                deleted++
+            } catch (error) {
+                console.error(`SSH Sidebar: could not delete ${profile.name}:`, error)
+            }
+        }
+
+        await this.config.save()
+        this.clearRowSelection()
+        await this.refreshProfiles()
+
+        this.notifications.info(`Deleted ${deleted} host${deleted === 1 ? '' : 's'}`)
+    }
+
+    /**
+     * Deletes a group, asking what to do with the hosts inside it the way Tabby's
+     * own settings tab does - they can move to Ungrouped or go with it.
+     */
+    async contextMenuDeleteGroup(): Promise<void> {
+        const group = this.contextMenuGroup
+        this.contextMenuVisible = false
+
+        if (!group || !this.isEditableGroup(group)) {
+            return
+        }
+
+        const stored = (this.config.store.groups || []).find(g => g?.id === group.id)
+        if (!stored) {
+            return
+        }
+
+        const count = group.profiles.length
+        const confirm = await this.platform.showMessageBox({
+            type: 'warning',
+            message: `Delete the group "${group.name}"?`,
+            buttons: [this.translate.instant('Delete'), this.translate.instant('Cancel')],
+            defaultId: 1,
+            cancelId: 1,
+        })
+        if (confirm.response !== 0) {
+            return
+        }
+
+        let deleteProfiles = false
+        if (count > 0) {
+            const choice = await this.platform.showMessageBox({
+                type: 'warning',
+                message: `What should happen to the ${count} host${count === 1 ? '' : 's'} in it?`,
+                buttons: [
+                    this.translate.instant('Move to Ungrouped'),
+                    `Delete ${count === 1 ? 'it' : 'them'} too`,
+                    this.translate.instant('Cancel'),
+                ],
+                defaultId: 0,
+                cancelId: 2,
+            })
+            if (choice.response === 2) {
+                return
+            }
+            deleteProfiles = choice.response === 1
+        }
+
+        const profilesService = this.profiles as any
+        try {
+            if (profilesService.deleteProfileGroup) {
+                await profilesService.deleteProfileGroup(stored, { deleteProfiles })
+            } else {
+                this.notifications.error('This version of Tabby cannot delete profile groups from a plugin')
+                return
+            }
+            await this.config.save()
+            this.configGroups = this.config.store.groups || []
+            this.clearRowSelection()
+            await this.refreshProfiles()
+
+            this.notifications.info(deleteProfiles
+                ? `Deleted "${group.name}" and ${count} host${count === 1 ? '' : 's'}`
+                : `Deleted "${group.name}"; its hosts moved to Ungrouped`)
+        } catch (error) {
+            console.error('SSH Sidebar: could not delete the group:', error)
+            this.notifications.error('Could not delete the group - see the developer console')
+        }
     }
 
     launchProfile(profile: PartialProfile<Profile>): void {
