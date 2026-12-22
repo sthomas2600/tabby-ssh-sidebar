@@ -41,6 +41,10 @@ interface ProfileGroup {
     noHostCount?: number
     /** Profiles inside that set something differing from the group */
     overrideCount?: number
+    /** Pinned to the top of the list */
+    favorite?: boolean
+    /** Opted out of the collapsed-by-default behaviour */
+    keepExpanded?: boolean
 }
 
 interface ContextMenuPosition {
@@ -136,6 +140,7 @@ interface ContextMenuPosition {
                     <ng-container *ngIf="isGroupVisible(group)">
                         <!-- Group Header -->
                         <div class="list-group-item list-group-item-action d-flex align-items-center group-header"
+                             [class.group-favorite]="group.favorite"
                              (click)="toggleGroupCollapse(group)"
                              (contextmenu)="onGroupContextMenu($event, group)">
                             <i class="fa fa-fw"
@@ -145,7 +150,11 @@ interface ContextMenuPosition {
                             <i class="fa-fw ms-1 group-icon"
                                [ngClass]="group.icon || 'far fa-folder'"
                                [style.color]="group.color || null"></i>
+                            <i class="fas fa-star fa-fw group-star ms-1" *ngIf="group.favorite"
+                               title="Favourite group"></i>
                             <span class="ms-2">{{ group.name }}</span>
+                            <i class="fas fa-thumbtack fa-fw group-pin ms-2" *ngIf="group.keepExpanded"
+                               title="Kept expanded"></i>
                             <span class="inherit-dot ms-2"
                                   *ngIf="group.blankCount || group.duplicateCount || group.noHostCount || group.overrideCount"
                                   [ngClass]="(group.blankCount || group.noHostCount) ? 'dot-blank'
@@ -270,6 +279,18 @@ interface ContextMenuPosition {
                         <i class="fas fa-fw fa-info-circle"></i>
                         <span>Not a real group</span>
                     </div>
+                    <div class="context-menu-item" (click)="contextMenuToggleFavoriteGroup()">
+                        <i class="fas fa-fw"
+                           [ngClass]="contextMenuGroup && isFavoriteGroup(contextMenuGroup) ? 'fa-star-half-stroke' : 'fa-star'"></i>
+                        <span>{{ contextMenuGroup && isFavoriteGroup(contextMenuGroup)
+                            ? 'Remove from favourites' : 'Add to favourites' }}</span>
+                    </div>
+                    <div class="context-menu-item" (click)="contextMenuToggleKeepExpanded()">
+                        <i class="fas fa-fw fa-thumbtack"></i>
+                        <span>{{ contextMenuGroup && isKeptExpanded(contextMenuGroup)
+                            ? 'Stop keeping expanded' : 'Keep expanded' }}</span>
+                    </div>
+                    <div class="context-menu-divider"></div>
                     <div class="context-menu-item"
                          *ngIf="contextMenuGroup && contextMenuGroup.profiles.length"
                          (click)="contextMenuSelectGroup()">
@@ -492,6 +513,28 @@ interface ContextMenuPosition {
             background: var(--bs-secondary-bg);
         }
 
+        /* Favourite groups: built from the theme's own accent, so it complements
+           whatever Tabby theme is in use rather than introducing a new hue */
+        .group-header.group-favorite {
+            background: var(--bs-primary-bg-subtle);
+            box-shadow: inset 3px 0 0 var(--bs-primary);
+        }
+
+        .group-header.group-favorite:hover {
+            background: var(--bs-primary-bg-subtle);
+            filter: brightness(1.08);
+        }
+
+        .group-star {
+            color: var(--bs-primary);
+            font-size: 10px;
+        }
+
+        .group-pin {
+            opacity: 0.45;
+            font-size: 9px;
+        }
+
         .group-icon {
             opacity: 0.75;
             font-size: 12px;
@@ -665,6 +708,8 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
     configGroups: any[] = []
     sortBy: 'name' | 'host' | 'recent' = 'name'
     pinnedProfiles: string[] = [] // Array of profile IDs
+    favoriteGroups: string[] = [] // Group IDs pinned to the top
+    keepExpandedGroups: string[] = [] // Group IDs that stay open across refreshes
     connectionCountText = ''
 
     // Template getters run on every change detection pass, and this list can be
@@ -1276,7 +1321,13 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
                 id: groupId,
                 name: groupName,
                 profiles,
-                collapsed: profileGroupCollapsed[groupId] ?? false,
+                // Closed unless this group is kept open. A group you have never
+                // touched starts closed rather than dumping every host on screen.
+                collapsed: this.keepExpandedGroups.includes(groupId)
+                    ? false
+                    : profileGroupCollapsed[groupId] ?? true,
+                favorite: this.favoriteGroups.includes(groupId),
+                keepExpanded: this.keepExpandedGroups.includes(groupId),
                 icon: groupIcon,
                 color: groupColor,
             }
@@ -1301,7 +1352,11 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
                     id: 'favorites',
                     name: '⭐ Favorites',
                     profiles: pinnedProfileObjects,
-                    collapsed: profileGroupCollapsed['favorites'] ?? false,
+                    collapsed: this.keepExpandedGroups.includes('favorites')
+                        ? false
+                        : profileGroupCollapsed['favorites'] ?? false,
+                    favorite: false,
+                    keepExpanded: this.keepExpandedGroups.includes('favorites'),
                 })
             }
         }
@@ -1346,6 +1401,9 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
         this.profileGroups.sort((a, b) => {
             if (a.id === 'favorites') return -1
             if (b.id === 'favorites') return 1
+            // Favourited groups sit above everything else, in their own A-Z order
+            if (a.favorite !== b.favorite) return a.favorite ? -1 : 1
+            if (a.favorite && b.favorite) return a.name.localeCompare(b.name)
             if (a.id === 'ungrouped') return -1
             if (b.id === 'ungrouped') return 1
             return a.name.localeCompare(b.name)
@@ -1502,6 +1560,15 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
     }
 
     toggleGroupCollapse(group: ProfileGroup): void {
+        // Collapsing something marked "keep expanded" is a clear signal that you
+        // no longer want it kept expanded - otherwise the next refresh would
+        // reopen it and the click would look broken
+        if (!group.collapsed && this.isKeptExpanded(group)) {
+            this.keepExpandedGroups = this.keepExpandedGroups.filter(id => id !== group.id)
+            group.keepExpanded = false
+            this.saveGroupPreferences()
+        }
+
         if (group.profiles.length === 0) {
             return
         }
@@ -2212,6 +2279,54 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
     private loadPinnedProfiles(): void {
         const pluginConfig = this.config.store.pluginConfig?.['ssh-sidebar'] || {}
         this.pinnedProfiles = pluginConfig.pinnedProfiles || []
+        this.favoriteGroups = pluginConfig.favoriteGroups || []
+        this.keepExpandedGroups = pluginConfig.keepExpandedGroups || []
+    }
+
+    /** Both group preferences live in pluginConfig so they travel with the config. */
+    private saveGroupPreferences(): void {
+        const pluginConfig = this.config.store.pluginConfig?.['ssh-sidebar'] || {}
+        pluginConfig.favoriteGroups = this.favoriteGroups
+        pluginConfig.keepExpandedGroups = this.keepExpandedGroups
+        if (!this.config.store.pluginConfig) {
+            this.config.store.pluginConfig = {}
+        }
+        this.config.store.pluginConfig['ssh-sidebar'] = pluginConfig
+        this.config.save()
+    }
+
+    isFavoriteGroup(group: ProfileGroup): boolean {
+        return this.favoriteGroups.includes(group.id)
+    }
+
+    isKeptExpanded(group: ProfileGroup): boolean {
+        return this.keepExpandedGroups.includes(group.id)
+    }
+
+    async contextMenuToggleFavoriteGroup(): Promise<void> {
+        const group = this.contextMenuGroup
+        this.contextMenuVisible = false
+        if (!group) {
+            return
+        }
+        this.favoriteGroups = this.isFavoriteGroup(group)
+            ? this.favoriteGroups.filter(id => id !== group.id)
+            : [...this.favoriteGroups, group.id]
+        this.saveGroupPreferences()
+        await this.refreshProfileGroups()
+    }
+
+    async contextMenuToggleKeepExpanded(): Promise<void> {
+        const group = this.contextMenuGroup
+        this.contextMenuVisible = false
+        if (!group) {
+            return
+        }
+        this.keepExpandedGroups = this.isKeptExpanded(group)
+            ? this.keepExpandedGroups.filter(id => id !== group.id)
+            : [...this.keepExpandedGroups, group.id]
+        this.saveGroupPreferences()
+        await this.refreshProfileGroups()
     }
 
     private saveProfileGroupCollapse(group: ProfileGroup): void {
