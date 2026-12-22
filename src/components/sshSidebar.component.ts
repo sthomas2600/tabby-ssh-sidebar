@@ -516,18 +516,13 @@ interface ContextMenuPosition {
         /* Favourite groups: built from the theme's own accent, so it complements
            whatever Tabby theme is in use rather than introducing a new hue */
         .group-header.group-favorite {
-            background: var(--bs-primary-bg-subtle);
-            box-shadow: inset 3px 0 0 var(--bs-primary);
-        }
-
-        .group-header.group-favorite:hover {
-            background: var(--bs-primary-bg-subtle);
-            filter: brightness(1.08);
+            box-shadow: inset 2px 0 0 color-mix(in srgb, var(--bs-primary) 60%, transparent);
         }
 
         .group-star {
             color: var(--bs-primary);
-            font-size: 10px;
+            opacity: 0.6;
+            font-size: 9px;
         }
 
         .group-pin {
@@ -710,6 +705,16 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
     pinnedProfiles: string[] = [] // Array of profile IDs
     favoriteGroups: string[] = [] // Group IDs pinned to the top
     keepExpandedGroups: string[] = [] // Group IDs that stay open across refreshes
+    /**
+     * Groups opened by hand this session.
+     *
+     * Not persisted. The old code wrote every expand into
+     * localStorage.profileGroupCollapsed, so any group ever clicked open had a
+     * stored `false` that outlived the session and overrode the closed default.
+     * Held in memory instead: a group stays open while you are working in it and
+     * starts closed next time, unless Keep expanded says otherwise.
+     */
+    private sessionExpanded = new Set<string>()
     connectionCountText = ''
 
     // Template getters run on every change detection pass, and this list can be
@@ -1269,7 +1274,6 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
     }
 
     async refreshProfileGroups(): Promise<void> {
-        const profileGroupCollapsed = JSON.parse(window.localStorage.profileGroupCollapsed ?? '{}')
 
         // Must run before sortProfiles - the 'recent' sort puts active
         // connections first, and reads this
@@ -1321,11 +1325,9 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
                 id: groupId,
                 name: groupName,
                 profiles,
-                // Closed unless this group is kept open. A group you have never
-                // touched starts closed rather than dumping every host on screen.
-                collapsed: this.keepExpandedGroups.includes(groupId)
-                    ? false
-                    : profileGroupCollapsed[groupId] ?? true,
+                // Closed unless kept open, or opened by hand this session
+                collapsed: !this.keepExpandedGroups.includes(groupId)
+                    && !this.sessionExpanded.has(groupId),
                 favorite: this.favoriteGroups.includes(groupId),
                 keepExpanded: this.keepExpandedGroups.includes(groupId),
                 icon: groupIcon,
@@ -1352,9 +1354,8 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
                     id: 'favorites',
                     name: '⭐ Favorites',
                     profiles: pinnedProfileObjects,
-                    collapsed: this.keepExpandedGroups.includes('favorites')
-                        ? false
-                        : profileGroupCollapsed['favorites'] ?? false,
+                    collapsed: !this.keepExpandedGroups.includes('favorites')
+                        && !this.sessionExpanded.has('favorites'),
                     favorite: false,
                     keepExpanded: this.keepExpandedGroups.includes('favorites'),
                 })
@@ -1573,7 +1574,11 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
             return
         }
         group.collapsed = !group.collapsed
-        this.saveProfileGroupCollapse(group)
+        if (group.collapsed) {
+            this.sessionExpanded.delete(group.id)
+        } else {
+            this.sessionExpanded.add(group.id)
+        }
     }
 
     /**
@@ -2322,16 +2327,14 @@ export class SSHSidebarComponent extends BaseComponent implements OnInit, OnDest
         if (!group) {
             return
         }
-        this.keepExpandedGroups = this.isKeptExpanded(group)
-            ? this.keepExpandedGroups.filter(id => id !== group.id)
-            : [...this.keepExpandedGroups, group.id]
+        if (this.isKeptExpanded(group)) {
+            this.keepExpandedGroups = this.keepExpandedGroups.filter(id => id !== group.id)
+            this.sessionExpanded.delete(group.id)
+        } else {
+            this.keepExpandedGroups = [...this.keepExpandedGroups, group.id]
+        }
         this.saveGroupPreferences()
         await this.refreshProfileGroups()
     }
 
-    private saveProfileGroupCollapse(group: ProfileGroup): void {
-        const profileGroupCollapsed = JSON.parse(window.localStorage.profileGroupCollapsed ?? '{}')
-        profileGroupCollapsed[group.id] = group.collapsed
-        window.localStorage.profileGroupCollapsed = JSON.stringify(profileGroupCollapsed)
-    }
 }
